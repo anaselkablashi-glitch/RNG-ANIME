@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass, field, fields
 from datetime import time
@@ -52,12 +53,20 @@ class TelegramCfg:
 
 
 @dataclass
+class ReportCfg:
+    inbox_path: str = ""  # Skill Forge Studio's bot_trades_inbox.jsonl; empty = no reporting
+    bot_id: str = "bot-telegram"
+    bot_name: str = "TELEGRAM SIGNAL COPIER"
+
+
+@dataclass
 class Config:
     account: AccountCfg = field(default_factory=AccountCfg)
     rules: RulesCfg = field(default_factory=RulesCfg)
     risk: RiskCfg = field(default_factory=RiskCfg)
     session: SessionCfg = field(default_factory=SessionCfg)
     telegram: TelegramCfg = field(default_factory=TelegramCfg)
+    report: ReportCfg = field(default_factory=ReportCfg)
     symbols: dict[str, SymbolCfg] = field(
         default_factory=lambda: {
             "XAUUSD": SymbolCfg("XAUUSD", max_entry_deviation=1.5, max_slippage=0.5),
@@ -80,16 +89,30 @@ def _fill(obj, data: dict, section: str):
     return obj
 
 
+def _read_dotenv(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    pairs = (line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
+             if "=" in line and not line.lstrip().startswith("#"))
+    return {k.strip(): v.strip().strip("\"'") for k, v in pairs}
+
+
 def load_config(path: str | Path) -> Config:
     with open(path, "rb") as fh:
         raw = tomllib.load(fh)
     cfg = Config()
-    for section in ("account", "rules", "risk", "session", "telegram"):
+    for section in ("account", "rules", "risk", "session", "telegram", "report"):
         _fill(getattr(cfg, section), raw.pop(section, {}), section)
     for name, data in raw.pop("symbols", {}).items():
         cfg.symbols[name] = SymbolCfg(**data)
     if raw:
         raise ValueError(f"unknown config sections: {', '.join(raw)}")
+    if not cfg.account.require_demo:
+        raise ValueError("require_demo cannot be switched off: this bot is demo-only")
+    # Keys may live in a local .env next to config.toml instead of in the file.
+    env = {**_read_dotenv(Path(path).parent / ".env"), **os.environ}
+    cfg.telegram.api_id = int(env.get("TELEGRAM_API_ID") or cfg.telegram.api_id)
+    cfg.telegram.api_hash = env.get("TELEGRAM_API_HASH") or cfg.telegram.api_hash
     parse_hhmm(cfg.session.no_new_trades_after)
     parse_hhmm(cfg.session.close_all_at)
     return cfg

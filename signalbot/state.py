@@ -17,6 +17,7 @@ class State:
         self.halted_forever: str = ""  # reason, once the max-loss stop is hit
         self.eod_day: str = ""  # server date the end-of-day close ran
         self.orphans: list[int] = []  # unknown bot positions already reported
+        self.reports: dict[str, dict] = {}  # closed signals not yet written to the ledger
         if self.path and self.path.exists():
             self.__dict__.update(json.loads(self.path.read_text()))
             self.path = Path(path)

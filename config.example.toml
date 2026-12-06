@@ -3,8 +3,11 @@
 
 [account]
 login = 0                 # your MT5 account number; the bot refuses any other account
-require_demo = true       # the bot only starts on a demo account while this is true
+require_demo = true       # demo only; this cannot be switched off
 initial_balance = 6000
+
+# Built-in limits no setting can loosen: demo only, 1% of balance at risk per
+# signal, everything closed for the day at a 3% daily loss.
 
 [rules]
 daily_stop = 140          # bot closes everything and stops for the day at this loss
@@ -24,9 +27,9 @@ no_new_trades_after = "22:00"
 close_all_at = "23:00"
 max_signal_age_seconds = 20
 
-[telegram]                # from https://my.telegram.org -> API development tools
-api_id = 0
-api_hash = ""
+[telegram]                # keys from https://my.telegram.org -> API development tools
+api_id = 0                # or leave these two blank and put TELEGRAM_API_ID and
+api_hash = ""             # TELEGRAM_API_HASH in a file named .env in this folder
 chat = ""                 # the group's name exactly as shown in Telegram
 
 [symbols.XAUUSD]          # gold
@@ -38,3 +41,6 @@ max_slippage = 0.5
 broker_symbol = "NAS100"
 max_entry_deviation = 8
 max_slippage = 3
+
+[report]                  # closed trades are appended here for Skill Forge Studio's HUD
+inbox_path = ""           # e.g. "G:/My Drive/skill-forge-studio/bot_trades_inbox.jsonl"; blank = off

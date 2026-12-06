@@ -98,6 +98,12 @@ class MT5Broker:
             if p.magic == MAGIC and p.symbol in self.canon
         ]
 
+    def closed_pnl(self, ticket: int) -> float | None:
+        deals = mt5.history_deals_get(position=ticket)
+        if not deals or all(d.entry == mt5.DEAL_ENTRY_IN for d in deals):
+            return None  # the closing deal is not in the history yet
+        return sum(d.profit + d.commission + d.swap + d.fee for d in deals)
+
     # --- trading ---------------------------------------------------------------
     def _filling(self, info) -> int:
         if info.filling_mode & 1:

@@ -38,6 +38,10 @@ Tp 3925 ( Swing )
 8. Closes everything and stops for the day at `daily_stop`, and stops for good
    at `max_loss_stop`.
 
+Three limits are built into the code and no setting can loosen them: demo
+accounts only, at most 1% of the balance at risk per signal, and everything
+closed for the day at a 3% daily loss.
+
 Every action and every skipped signal is sent to your Telegram "Saved Messages"
 and written to `signalbot.log`.
 
@@ -58,6 +62,29 @@ and written to `signalbot.log`.
 6. Double-click `start.bat` to run the bot.
 
 The PC must stay on, awake and online, with MT5 open, for the bot to trade.
+
+## Skill Forge Studio (3-bot demo arena)
+
+This bot is `bot-telegram`. When every position of a signal has closed and the
+broker has booked the result, it appends one line to the file named in
+`[report] inbox_path`:
+
+```json
+{"id": "tg-4812", "botId": "bot-telegram", "botName": "TELEGRAM SIGNAL COPIER", "symbol": "XAUUSD", "side": "BUY", "pnl": 12.4, "note": "signal 4812: 4 positions, 0.04 lots, demo", "date": "2026-12-07", "time": "14:32"}
+```
+
+- One line per signal, not per position. `pnl` is the sum of its positions,
+  including commission and swap.
+- `id` is `tg-` plus the Telegram message id, so it never changes and the same
+  trade can never be counted twice.
+- The bot only appends to this file and never touches `trading_state.json`.
+  The HUD must only read the inbox, never edit or empty it, and should skip
+  ids it has already imported.
+- If the folder is unreachable the bot keeps trading, alerts once, and writes
+  the missing lines when the folder is back.
+
+Keep the bot's own folder outside Google Drive. It holds the Telegram login
+and keys, and the bot refuses to start from a cloud-synced folder.
 
 ## Backtest
 

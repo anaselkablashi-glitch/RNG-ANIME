@@ -17,6 +17,7 @@ def mt5(monkeypatch):
     m.ORDER_TYPE_BUY, m.ORDER_TYPE_SELL = 0, 1
     m.POSITION_TYPE_BUY, m.POSITION_TYPE_SELL = 0, 1
     m.DEAL_TYPE_BUY, m.DEAL_TYPE_SELL = 0, 1
+    m.DEAL_ENTRY_IN = 0
     m.ORDER_TIME_GTC = 0
     m.ORDER_FILLING_FOK, m.ORDER_FILLING_IOC, m.ORDER_FILLING_RETURN = 0, 1, 2
     m.TRADE_RETCODE_DONE = 10009
@@ -39,7 +40,8 @@ def mt5(monkeypatch):
                                     volume_max=50.0, digits=2, point=0.01, trade_stops_level=10,
                                     filling_mode=2)
     m.positions_get = lambda ticket=None: [p for p in m.pos if ticket in (None, p.ticket)]
-    m.history_deals_get = lambda a, b: [NS(type=0, profit=-20.0, commission=-1.0, swap=0.0, fee=0.0),
+    m.position_deals = {}
+    m.history_deals_get = lambda a=None, b=None, position=None: m.position_deals.get(position) if position else [NS(type=0, profit=-20.0, commission=-1.0, swap=0.0, fee=0.0),
                                         NS(type=2, profit=6000.0, commission=0.0, swap=0.0, fee=0.0)]
 
     def order_send(request):
@@ -114,3 +116,12 @@ def test_modify_and_close(mt5):
     req = mt5.sent[-1]
     assert (req["position"], req["type"], req["volume"], req["price"]) == (5, 1, 0.02, 3839.0)
     assert not b.close(999).ok and not b.modify(999, 1, 1).ok
+
+
+def test_closed_result_waits_for_the_closing_deal(mt5):
+    b = make(mt5)
+    assert b.closed_pnl(5) is None
+    mt5.position_deals[5] = [NS(entry=0, profit=0.0, commission=-0.5, swap=0.0, fee=0.0)]
+    assert b.closed_pnl(5) is None  # only the opening deal so far
+    mt5.position_deals[5].append(NS(entry=1, profit=12.0, commission=-0.5, swap=-0.1, fee=0.0))
+    assert b.closed_pnl(5) == pytest.approx(10.9)

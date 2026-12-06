@@ -13,6 +13,7 @@ from telethon import TelegramClient, events
 
 from .config import Config
 from .engine import Engine
+from .guardrails import assert_local_folder
 from .state import State
 
 log = logging.getLogger("signalbot")
@@ -20,6 +21,7 @@ SESSION = "signalbot"  # Telegram login is stored in signalbot.session
 
 
 def _client(cfg: Config) -> TelegramClient:
+    assert_local_folder(Path.cwd())
     if not cfg.telegram.api_id or not cfg.telegram.api_hash:
         raise SystemExit("Fill in [telegram] api_id and api_hash in config.toml (from my.telegram.org).")
     return TelegramClient(SESSION, cfg.telegram.api_id, cfg.telegram.api_hash)

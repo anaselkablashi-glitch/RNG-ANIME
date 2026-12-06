@@ -64,7 +64,7 @@ def test_opens_one_leg_per_target_with_stop_loss_and_capped_risk():
     r.price(3829.9)  # stop out
     assert not r.open
     assert -40 <= r.broker.balance - 6000 < -36
-    assert r.noted("signal closed")
+    assert r.noted("XAUUSD BUY closed: $-36.40")
 
 
 def test_high_risk_signal_uses_half_risk():

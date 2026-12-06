@@ -16,6 +16,7 @@ class Broker(Protocol):
     def account(self) -> Account: ...
     def realized_today(self) -> float: ...  # closed P&L since server midnight
     def positions(self) -> list[Position]: ...  # the bot's own positions only
+    def closed_pnl(self, ticket: int) -> float | None: ...  # None until the close is on record
     def market_order(
         self, symbol: str, side: Side, lots: float, sl: float, tp: float, comment: str
     ) -> OrderResult: ...
@@ -107,6 +108,9 @@ class SimBroker:
 
     def positions(self) -> list[Position]:
         return [self._mark(p) for p in self.open.values()]
+
+    def closed_pnl(self, ticket: int) -> float | None:
+        return next((t.profit for t in self.closed if t.ticket == ticket), None)
 
     def market_order(self, symbol, side, lots, sl, tp, comment) -> OrderResult:
         if self.reject_orders > 0:

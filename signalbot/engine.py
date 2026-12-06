@@ -7,7 +7,9 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
 from .broker import Broker
+from . import ledger
 from .config import Config, parse_hhmm
+from .guardrails import DAILY_LOSS_PCT, MAX_RISK_PCT
 from .models import Position, Side, Signal
 from .parser import SignalError, parse_signal
 from .risk import pnl_at_stop, split_lots
@@ -108,12 +110,13 @@ class Engine:
         risk = cfg.risk.risk_per_signal
         if sig.tags & REDUCED_RISK_TAGS:
             risk *= cfg.risk.reduced_risk_factor
-        risk = min(risk, self._headroom())
+        risk = min(risk, broker.account().balance * MAX_RISK_PCT / 100, self._headroom())
         lots = split_lots(spec, sig.side, price, sig.sl, risk, len(tps))
         if not lots:
             return f"${max(risk, 0):.0f} of risk is too little for the smallest lot at this stop"
 
         legs = []
+        closed_early: list[int] = []
         hold = cfg.rules.min_hold_seconds > 0
         for i, (lot, tp) in enumerate(zip(lots, tps), 1):
             comment = f"sig{key}-tp{i}"
@@ -133,14 +136,16 @@ class Engine:
             if pos is not None and not pos.sl and not broker.modify(pos.ticket, sig.sl, pos.tp).ok:
                 broker.close(pos.ticket)
                 legs.remove(leg)
+                closed_early.append(pos.ticket)
                 self.notify(f"❌ Closed position {pos.ticket}: its stop loss could not be set")
-        if not legs:
-            return "stop loss could not be set"
-
-        st.trades[key] = {"symbol": sig.symbol, "side": sig.side.value, "sl": sig.sl,
-                          "be_done": False, "opened_legs": len(legs), "legs": legs}
-        st.signals_today += 1
         total = sum(leg["lots"] for leg in legs)
+        st.trades[key] = {"symbol": sig.symbol, "side": sig.side.value, "sl": sig.sl,
+                          "be_done": False, "opened_legs": len(legs), "legs": legs,
+                          "lots": total, "closed": closed_early}
+        if not legs:
+            self._finish(key)
+            return "stop loss could not be set"
+        st.signals_today += 1
         targets = ", ".join(f"{leg['tp']:g}" for leg in legs)
         self.notify(f"✅ {sig.symbol} {sig.side.value.upper()} {total:g} lots @ {legs[0]['price']:g}, "
                     f"SL {sig.sl:g}, TP {targets}")
@@ -156,9 +161,12 @@ class Engine:
             worst_equity += min(pos.profit, at_stop) - pos.profit
         day_start = acct.balance - self.broker.realized_today()
         return min(
-            self.cfg.rules.daily_stop - (day_start - worst_equity),
+            self._daily_stop(day_start) - (day_start - worst_equity),
             self.cfg.rules.max_loss_stop - (self.cfg.account.initial_balance - worst_equity),
         )
+
+    def _daily_stop(self, day_start: float) -> float:
+        return min(self.cfg.rules.daily_stop, day_start * DAILY_LOSS_PCT / 100)
 
     # ------------------------------------------------------------------ managing
     def tick(self) -> None:
@@ -171,12 +179,13 @@ class Engine:
         acct = broker.account()
 
         total_loss = self.cfg.account.initial_balance - acct.equity
-        day_loss = acct.balance - broker.realized_today() - acct.equity
+        day_start = acct.balance - broker.realized_today()
+        day_loss = day_start - acct.equity
         if total_loss >= rules.max_loss_stop and not st.halted_forever:
             st.halted_forever = f"account is down ${total_loss:.0f} overall"
             self.notify(f"🛑 Max loss stop hit: {st.halted_forever}. The bot will not trade again "
                         "until you clear halted_forever in the state file.")
-        elif day_loss >= rules.daily_stop and st.halted_day != st.day and not st.halted_forever:
+        elif day_loss >= self._daily_stop(day_start) and st.halted_day != st.day and not st.halted_forever:
             st.halted_day = st.day
             self.notify(f"🛑 Daily loss stop hit (down ${day_loss:.0f} today). No more trades today.")
 
@@ -196,19 +205,20 @@ class Engine:
                 self.notify(f"⚠️ Position {ticket} carries the bot's tag but is not in its records. "
                             "It has no managed target; check it by hand.")
 
+        for key in list(st.reports):
+            self._report(key, st.reports[key])
         if repr(st.__dict__) != before:
             st.save()
 
     def _manage(self, key: str, trade: dict, positions: dict[int, Position]) -> None:
         legs = trade["legs"]
         open_legs = [leg for leg in legs if leg["ticket"] in positions]
-        if not open_legs:
-            del self.state.trades[key]
-            acct = self.broker.account()
-            self.notify(f"🏁 {trade['symbol']} signal closed. Today: "
-                        f"${self.broker.realized_today():+.2f}, balance ${acct.balance:.2f}")
-            return
+        trade.setdefault("closed", []).extend(
+            leg["ticket"] for leg in legs if leg["ticket"] not in positions)
         trade["legs"] = open_legs
+        if not open_legs:
+            self._finish(key)
+            return
         buy = trade["side"] == Side.BUY.value
         sign = 1 if buy else -1
         quote = self.broker.quote(trade["symbol"])
@@ -247,6 +257,55 @@ class Engine:
                     trade["be_done"] = True
                     trade["sl"] = entry
                     self.notify(f"🔒 {trade['symbol']}: stop loss moved to entry {entry:g}")
+
+    # ------------------------------------------------------------------ reporting
+    def _finish(self, key: str) -> None:
+        """A signal has no open positions left: queue it for the ledger."""
+        trade = self.state.trades.pop(key)
+        if trade.get("closed"):
+            self.state.reports[key] = {
+                "symbol": trade["symbol"], "side": trade["side"], "tickets": trade["closed"],
+                "lots": trade.get("lots", 0.0), "since": self.clock().isoformat(),
+            }
+
+    def _report(self, key: str, rep: dict) -> None:
+        """Write one closed signal to the ledger once the broker has booked
+        every position. Retried each tick until it succeeds."""
+        results = [self.broker.closed_pnl(t) for t in rep["tickets"]]
+        waited = (self.clock() - datetime.fromisoformat(rep["since"])).total_seconds()
+        if any(r is None for r in results):
+            if waited > 120 and not rep.get("warned"):
+                rep["warned"] = True
+                self.notify(f"⚠️ {rep['symbol']} signal {key} is closed but the broker has not "
+                            "booked its result yet. Still waiting; it is not in the ledger.")
+            return
+        pnl = round(sum(results), 2)
+        cfg = self.cfg.report
+        if cfg.inbox_path:
+            when = self.clock().astimezone()  # the PC's local time, like the HUD uses
+            record = {
+                "id": f"tg-{key}",
+                "botId": cfg.bot_id,
+                "botName": cfg.bot_name,
+                "symbol": rep["symbol"],
+                "side": rep["side"].upper(),
+                "pnl": pnl,
+                "note": f"signal {key}: {len(results)} positions, {rep['lots']:g} lots, demo",
+                "date": when.date().isoformat(),
+                "time": when.strftime("%H:%M"),
+            }
+            try:
+                ledger.append_trade(cfg.inbox_path, record)
+            except OSError as exc:
+                if not rep.get("warned_write"):
+                    rep["warned_write"] = True
+                    self.notify(f"⚠️ Cannot write to the trade ledger ({exc}). Trading continues; "
+                                "the bot keeps retrying.")
+                return
+        del self.state.reports[key]
+        self.notify(f"🏁 {rep['symbol']} {rep['side'].upper()} closed: ${pnl:+.2f}. "
+                    f"Today ${self.broker.realized_today():+.2f}, "
+                    f"balance ${self.broker.account().balance:.2f}")
 
     def _close_all(self, positions: dict[int, Position]) -> None:
         for ticket in positions:
