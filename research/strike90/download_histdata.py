@@ -1,8 +1,8 @@
 """Download HistData.com free ASCII M1 bars by submitting the site's own
 download form, one file at a time.
 
-usage: python download_histdata.py OUT_DIR XAUUSD EURUSD ...
-Years 2016-2025 come as one zip each; 2026 comes month by month.
+usage: python download_histdata.py OUT_DIR [--from YEAR] XAUUSD EURUSD ...
+Years from YEAR (default 2016) to 2025 come as one zip each; 2026 comes month by month.
 """
 from __future__ import annotations
 
@@ -40,8 +40,12 @@ def fetch(pair: str, period: str, out: Path) -> str:
 def main() -> None:
     out_dir = Path(sys.argv[1])
     out_dir.mkdir(parents=True, exist_ok=True)
-    for pair in sys.argv[2:]:
-        periods = [str(y) for y in range(2016, 2026)] + [f"2026/{m}" for m in range(1, 13)]
+    args = sys.argv[2:]
+    first = 2016
+    if args[0] == "--from":
+        first, args = int(args[1]), args[2:]
+    for pair in args:
+        periods = [str(y) for y in range(first, 2026)] + [f"2026/{m}" for m in range(1, 13)]
         for period in periods:
             name = f"{pair}_{period.replace('/', '_')}.zip"
             status = fetch(pair, period, out_dir / name)
