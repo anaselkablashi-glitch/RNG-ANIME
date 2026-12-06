@@ -6,9 +6,6 @@ login = 0                 # your MT5 account number; the bot refuses any other a
 require_demo = true       # demo only; this cannot be switched off
 initial_balance = 6000
 
-# Built-in limits no setting can loosen: demo only, 1% of balance at risk per
-# signal, everything closed for the day at a 3% daily loss.
-
 [rules]
 daily_stop = 140          # bot closes everything and stops for the day at this loss
 max_loss_stop = 320       # bot closes everything and stops for good at this total loss

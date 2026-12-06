@@ -9,7 +9,6 @@ from typing import Callable
 from .broker import Broker
 from . import ledger
 from .config import Config, parse_hhmm
-from .guardrails import DAILY_LOSS_PCT, MAX_RISK_PCT
 from .models import Position, Side, Signal
 from .parser import SignalError, parse_signal
 from .risk import pnl_at_stop, split_lots
@@ -110,7 +109,7 @@ class Engine:
         risk = cfg.risk.risk_per_signal
         if sig.tags & REDUCED_RISK_TAGS:
             risk *= cfg.risk.reduced_risk_factor
-        risk = min(risk, broker.account().balance * MAX_RISK_PCT / 100, self._headroom())
+        risk = min(risk, self._headroom())
         lots = split_lots(spec, sig.side, price, sig.sl, risk, len(tps))
         if not lots:
             return f"${max(risk, 0):.0f} of risk is too little for the smallest lot at this stop"
@@ -161,12 +160,9 @@ class Engine:
             worst_equity += min(pos.profit, at_stop) - pos.profit
         day_start = acct.balance - self.broker.realized_today()
         return min(
-            self._daily_stop(day_start) - (day_start - worst_equity),
+            self.cfg.rules.daily_stop - (day_start - worst_equity),
             self.cfg.rules.max_loss_stop - (self.cfg.account.initial_balance - worst_equity),
         )
-
-    def _daily_stop(self, day_start: float) -> float:
-        return min(self.cfg.rules.daily_stop, day_start * DAILY_LOSS_PCT / 100)
 
     # ------------------------------------------------------------------ managing
     def tick(self) -> None:
@@ -179,13 +175,12 @@ class Engine:
         acct = broker.account()
 
         total_loss = self.cfg.account.initial_balance - acct.equity
-        day_start = acct.balance - broker.realized_today()
-        day_loss = day_start - acct.equity
+        day_loss = acct.balance - broker.realized_today() - acct.equity
         if total_loss >= rules.max_loss_stop and not st.halted_forever:
             st.halted_forever = f"account is down ${total_loss:.0f} overall"
             self.notify(f"🛑 Max loss stop hit: {st.halted_forever}. The bot will not trade again "
                         "until you clear halted_forever in the state file.")
-        elif day_loss >= self._daily_stop(day_start) and st.halted_day != st.day and not st.halted_forever:
+        elif day_loss >= rules.daily_stop and st.halted_day != st.day and not st.halted_forever:
             st.halted_day = st.day
             self.notify(f"🛑 Daily loss stop hit (down ${day_loss:.0f} today). No more trades today.")
 

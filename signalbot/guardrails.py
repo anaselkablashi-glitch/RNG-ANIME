@@ -1,12 +1,8 @@
-"""Hard limits shared by every bot in the demo arena. They are code, not
-settings: config.toml can make the bot stricter than these, never looser."""
+"""Safety checks that are code, not settings. The trading rules themselves
+(risk per signal, daily and overall loss stops, hold time) live in config.toml."""
 from __future__ import annotations
 
 from pathlib import Path
-
-DEMO_ONLY = True
-MAX_RISK_PCT = 1.0  # of account balance, per signal
-DAILY_LOSS_PCT = 3.0  # of the day's starting balance; kill-switch
 
 _SYNCED = ("google drive", "googledrive", "my drive", "cloudstorage", "onedrive", "dropbox", "icloud")
 

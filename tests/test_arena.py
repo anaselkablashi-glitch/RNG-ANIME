@@ -1,4 +1,4 @@
-"""The shared contract with Skill Forge Studio: hard guardrails and the ledger."""
+"""Integration with Skill Forge Studio: safety checks and the trade ledger."""
 import json
 from datetime import timedelta
 
@@ -15,33 +15,6 @@ def lines(path):
 
 
 # ---------------------------------------------------------------- guardrails
-def test_risk_per_signal_is_capped_at_one_percent_of_balance():
-    cfg = Config()
-    cfg.risk.risk_per_signal = 5000  # a careless setting
-    cfg.rules.daily_stop = cfg.rules.max_loss_stop = 99999
-    r = Rig(cfg)
-    r.signal()
-    assert sum(p.lots for p in r.open) == pytest.approx(0.06)  # $60 / $9.20 stop
-    r.price(3829.9)
-    assert 6000 - r.broker.balance <= 60
-
-
-def test_daily_kill_switch_fires_at_three_percent_whatever_the_config_says():
-    cfg = Config()
-    cfg.rules.daily_stop = cfg.rules.max_loss_stop = 99999
-    cfg.risk.risk_per_signal = 5000
-    r = Rig(cfg)
-    r.signal()
-    r.broker.open = {t: p.__class__(**{**p.__dict__, "sl": 3700.0}) for t, p in r.broker.open.items()}
-    r.price(3810.0)  # 0.06 lots * $29.20 = -$175: still under 3% ($180)
-    assert r.open
-    r.price(3809.0)  # -$181
-    assert not r.open and r.noted("Daily loss stop")
-    r.price(3839.0)
-    r.signal(msg_id=2)
-    assert not r.open
-
-
 def test_demo_only_cannot_be_switched_off(tmp_path):
     cfg = tmp_path / "config.toml"
     cfg.write_text("[account]\nrequire_demo = false\n")

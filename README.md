@@ -38,9 +38,8 @@ Tp 3925 ( Swing )
 8. Closes everything and stops for the day at `daily_stop`, and stops for good
    at `max_loss_stop`.
 
-Three limits are built into the code and no setting can loosen them: demo
-accounts only, at most 1% of the balance at risk per signal, and everything
-closed for the day at a 3% daily loss.
+The risk and loss limits are the ones in `config.toml`. The bot runs on demo
+accounts only.
 
 Every action and every skipped signal is sent to your Telegram "Saved Messages"
 and written to `signalbot.log`.
